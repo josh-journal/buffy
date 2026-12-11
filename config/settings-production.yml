@@ -1,101 +1,159 @@
+# JOSH (Journal of Open Source Hardware) configuration of the editorial bot.
+# Listens to josh-journal/josh-reviews. Message templates are read from
+# .buffy/templates in that repository.
+#
+# Pilot scope: editors open the pre-review and review issues by hand (there is
+# no submission website yet), and the bot handles editor/reviewer assignment,
+# reviewer checklists, values in the issue header, reference checks, draft
+# PDFs and decisions. Responders that assume software (repository checks with
+# cloc) or the JOSS website API (start review, accept/publish) are not enabled.
+
 buffy:
   env:
     bot_github_user: <%= ENV['BUFFY_BOT_GH_USER'] %>
     gh_access_token: <%= ENV['BUFFY_GH_ACCESS_TOKEN'] %>
     gh_secret_token: <%= ENV['BUFFY_GH_SECRET_TOKEN'] %>
+    templates_path: ".buffy/templates"
   teams:
-    editors: 3824115
+    # josh-journal/editorial-board
+    editors: 21093786
   responders:
     help:
     hello:
       hidden: true
     thanks:
       hidden: true
-    basic_command:
-      - code_of_conduct:
-          command: code of conduct
-          description: Show our community Code of Conduct and Guidelines
-          messages:
-            - "Our CoC: https://github.com/openjournals/joss/blob/master/CODE_OF_CONDUCT.md"
-            - "It's adapted from the Contributor Covenant: http://contributor-covenant.org"
-            - "Reports of abusive or harassing behavior may be reported to reports@theoj.org"
-    reviewers_list:
-      only: editors
+
+    # --- Issue opened ------------------------------------------------------
+    welcome:
+      - pre_review:
+          if:
+            title: '^\[PRE REVIEW\]'
+          template_file: pre-review_welcome.md
+          check_references: true
+          run_responder:
+            responder_key: github_action
+            responder_name: draft_paper
+      - review:
+          if:
+            title: '^\[REVIEW\]'
+          template_file: review_welcome.md
+      - not_a_review:
+          if:
+            title: '^(?!\[(PRE )?REVIEW\])'
+          template_file: close.md
+          close: true
+
+    # --- Editors and reviewers ----------------------------------------------
     assign_editor:
       only: editors
+      add_as_assignee: true
     remove_editor:
       only: editors
-      no_editor_text: "TBD"
-    invite:
+      no_editor_text: Pending
+    reviewers_list:
       only: editors
+      if:
+        role_assigned: editor
+        reject_msg: "There is no editor assigned to this submission yet. Assign one first with `@josh-editorialbot assign @username as editor`."
+      sample_value: "@username"
+      no_reviewers_text: Pending
     add_remove_assignee:
       only: editors
     list_team_members:
       command: list editors
-      team_id: 3824115
-      heading: Current journal editors
+      team_id: 21093786
+      heading: Current JOSH editors
+      description: List the JOSH editors
+    reminders:
+
+    # --- Review -------------------------------------------------------------
+    reviewer_checklist_comment:
+      if:
+        title: '^\[REVIEW\]'
+        reject_msg: "Reviewer checklists can only be generated in a review issue."
+      template_file: reviewer_checklist.md
+      data_from_issue:
+        - target-repository
+        - author-handle
     check_references:
-    repo_checks:
+    github_action:
+      - draft_paper:
+          command: generate pdf
+          description: Generate the draft PDF of the paper
+          workflow_repo: josh-journal/josh-papers
+          workflow_name: draft-paper.yml
+          workflow_ref: main
+          message: ":hourglass_flowing_sand: Generating the draft PDF. The links will be posted here when it is ready."
+          data_from_issue:
+            - target-repository
+            - branch
+            - paper-path
+            - issue_id
+          mapping:
+            repository_url: target-repository
+            paper_path: paper-path
     set_value:
       - version:
           only: editors
           sample_value: "v1.0.0"
       - archive:
           only: editors
-          sample_value: "10.21105/joss.12345"
+          sample_value: "10.5281/zenodo.1234567"
+      - branch:
+          only: editors
+          sample_value: "main"
+      - paper-path:
+          only: editors
+          sample_value: "docs/paper.md"
+
+    # --- Status and decisions ---------------------------------------------
     label_command:
-      - review_ok:
+      - waitlist:
           only: editors
-          command: review successful
+          command: waitlist
+          description: Mark the submission as waiting for an editor or reviewers
           add_labels:
-            - reviewed
-            - recommend publication
-            - pending publication
+            - waitlisted
+      - pause:
+          only: editors
+          command: pause review
+          description: Pause the review at the authors' request
+          add_labels:
+            - paused
+      - resume:
+          only: editors
+          command: resume review
+          description: Resume a paused review
           remove_labels:
-            - ongoing
-            - pending review
-      - review_nok:
+            - paused
+            - waitlisted
+    basic_command:
+      - code_of_conduct:
+          command: code of conduct
+          description: Show the JOSH Code of Conduct
+          messages:
+            - "JOSH Code of Conduct: https://josh-journal.github.io/josh/CODE_OF_CONDUCT.html"
+            - "Report conduct concerns privately to contact@josh-journal.online"
+      - accept:
           only: editors
-          command: review failed
+          command: accept
+          description: Accept the submission in the pilot (needs two reviewers)
+          if:
+            title: '^\[REVIEW\]'
+            body: '<!--reviewers-list-->\s*@[\w-]+\s*,\s*@[\w-]+'
+            reject_msg: "A submission can only be accepted in a review issue with at least two reviewers in the header."
+          template_file: goodbye.md
           add_labels:
-            - recommend rejection
-    welcome:
-      template_file: welcome.md
-      data_from_issue:
-        - repository
+            - accepted
+          remove_labels:
+            - review
+            - paused
+            - waitlisted
     close_issue_command:
-      only: editors
-      command: reject
-      add_labels:
-        - rejected
-    external_service:
-      - code_quality:
+      - reject:
           only: editors
-          command: analyze code
-          description: Reports on the quality of the code
-          message: Inspecting code...
-          url: https://dummy-external-service.herokuapp.com/code-analysis
-          method: post
-          query_params:
-            secret: A1234567890Z
-          data_from_issue:
-            - target-repository
-          mapping:
-            target_url: target-repository
-          headers:
-            Authorization: OAUTH-token 123456
-            Time-Zone: Europe/Amsterdam
-      - cat_facts:
-          command: tell me something about cats
-          description: Random facts about cats
-          url: "https://cat-fact.herokuapp.com/facts/random"
-          method: get
-          query_params:
-              animal_type: cat
-              amount: 1
-          template_file: cats.md
-    reviewer_checklist_comment:
-      template_file: reviewer_checklist.md
-      data_from_issue:
-        - target-repository
-        - author-handle
+          command: reject
+          description: Reject the submission and close the issue
+          add_labels:
+            - rejected

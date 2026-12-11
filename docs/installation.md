@@ -37,6 +37,31 @@ Some applications and services must be available to use by Buffy:
 - **[Redis](https://redis.io/)**: To process background jobs Buffy needs `redis` installed.
 - **[cloc](https://github.com/AlDanial/cloc)**: The *Repository Checks Responder* can analyze source code, to run this check `cloc` is used.
 
+#### Docker Compose
+
+Docker Compose runs the web process, the background worker and Redis. The image includes `git` and `cloc` for repository checks.
+
+**1.** Copy the example environment file and replace the sample values with the bot username, GitHub access token and a strong webhook secret:
+
+.. code-block:: sh
+
+    cp .env.example .env
+
+For local development, leave `RACK_ENV=development`. On a server, set `RACK_ENV=production` in `.env`.
+
+**2.** Build and start the services:
+
+.. code-block:: sh
+
+    docker compose up --build -d
+    curl http://127.0.0.1:3000/status
+
+View service logs with `docker compose logs -f web worker`. Redis data is stored in a named Docker volume and survives container recreation.
+
+**3.** For a server deployment, keep the web port bound to localhost (the default) and put an HTTPS reverse proxy in front of it. Configure the GitHub webhook to use `https://<your-domain>/dispatch`, and use the same `BUFFY_GH_SECRET_TOKEN` in `.env` and in the GitHub webhook settings. Do not expose the unencrypted port directly to the internet.
+
+The same Compose setup can be stopped with `docker compose down`. Back up the Redis volume as part of the server's operational backup plan.
+
 #### Deployment
 
 As an example, we will use [Heroku](https://www.heroku.com) to deploy Buffy. However, any other server or platform can also be used.
