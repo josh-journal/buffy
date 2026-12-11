@@ -2,11 +2,29 @@
 # Listens to josh-journal/josh-reviews. Message templates are read from
 # .buffy/templates in that repository.
 #
-# Pilot scope: editors open the pre-review and review issues by hand (there is
-# no submission website yet), and the bot handles editor/reviewer assignment,
-# reviewer checklists, values in the issue header, reference checks, draft
-# PDFs and decisions. Responders that assume software (repository checks with
-# cloc) or the JOSS website API (start review, accept/publish) are not enabled.
+# Pilot scope: editors open the pre-review and review issues by hand, and the
+# bot handles editor/reviewer assignment, reviewer checklists, values in the
+# issue header, reference checks, draft PDFs and decisions. Responders that
+# assume software (repository checks with cloc) are not enabled.
+#
+# Environment (defaults are the production values):
+#   BUFFY_EDITORS_TEAM_ID  numeric id of the editors team (editorial-board)
+#   BUFFY_PAPERS_REPO      repository with the draft-paper workflow
+#   BUFFY_JOSH_API_URL     optional: base URL of the JOSH website. When set
+#                          (staging), the bot also keeps the website in sync:
+#                          start review, assign editor and reject call its API.
+#   BUFFY_JOSH_API_KEY     shared secret for that API (BOT_SECRET in the app)
+<%
+  env = ->(key, default = nil) { ENV[key].to_s.strip.empty? ? default : ENV[key].strip }
+  editors_team = env.('BUFFY_EDITORS_TEAM_ID', '21093786')
+  papers_repo = env.('BUFFY_PAPERS_REPO', 'josh-journal/josh-papers')
+  bot = env.('BUFFY_BOT_GH_USER', 'josh-editorialbot')
+  api_url = ENV['BUFFY_JOSH_API_URL'].to_s.chomp('/')
+  api_key = ENV['BUFFY_JOSH_API_KEY'].to_s
+  website = !api_url.empty?
+  raise 'BUFFY_JOSH_API_KEY is required when BUFFY_JOSH_API_URL is set' if website && api_key.empty?
+  two_reviewers = '<!--reviewers-list-->\s*@[\w-]+\s*,\s*@[\w-]+'
+%>
 
 buffy:
   env:
@@ -15,8 +33,7 @@ buffy:
     gh_secret_token: <%= ENV['BUFFY_GH_SECRET_TOKEN'] %>
     templates_path: ".buffy/templates"
   teams:
-    # josh-journal/editorial-board
-    editors: 21093786
+    editors: <%= editors_team %>
   responders:
     help:
     hello:
@@ -48,6 +65,16 @@ buffy:
     assign_editor:
       only: editors
       add_as_assignee: true
+<% if website %>
+      external_call:
+        url: "<%= api_url %>/papers/api_assign_editor"
+        query_params:
+          secret: "<%= api_key %>"
+        mapping:
+          id: issue_id
+          editor: editor
+        silent: true
+<% end %>
     remove_editor:
       only: editors
       no_editor_text: Pending
@@ -55,14 +82,14 @@ buffy:
       only: editors
       if:
         role_assigned: editor
-        reject_msg: "There is no editor assigned to this submission yet. Assign one first with `@josh-editorialbot assign @username as editor`."
+        reject_msg: "There is no editor assigned to this submission yet. Assign one first with `@<%= bot %> assign @username as editor`."
       sample_value: "@username"
       no_reviewers_text: Pending
     add_remove_assignee:
       only: editors
     list_team_members:
       command: list editors
-      team_id: 21093786
+      team_id: <%= editors_team %>
       heading: Current JOSH editors
       description: List the JOSH editors
     reminders:
@@ -81,7 +108,7 @@ buffy:
       - draft_paper:
           command: generate pdf
           description: Generate the draft PDF of the paper
-          workflow_repo: josh-journal/josh-papers
+          workflow_repo: <%= papers_repo %>
           workflow_name: draft-paper.yml
           workflow_ref: main
           message: ":hourglass_flowing_sand: Generating the draft PDF. The links will be posted here when it is ready."
@@ -141,7 +168,7 @@ buffy:
           description: Accept the submission in the pilot (needs two reviewers)
           if:
             title: '^\[REVIEW\]'
-            body: '<!--reviewers-list-->\s*@[\w-]+\s*,\s*@[\w-]+'
+            body: '<%= two_reviewers %>'
             reject_msg: "A submission can only be accepted in a review issue with at least two reviewers in the header."
           template_file: goodbye.md
           add_labels:
@@ -150,6 +177,43 @@ buffy:
             - review
             - paused
             - waitlisted
+<% if website %>
+      - reject:
+          only: editors
+          command: reject
+          description: Reject the submission and close the issue
+          add_labels:
+            - rejected
+          external_call:
+            url: "<%= api_url %>/papers/api_reject"
+            query_params:
+              secret: "<%= api_key %>"
+            mapping:
+              id: issue_id
+            silent: true
+            close: true
+    # Website submissions: open the review issue through the website, which
+    # creates it with the editor and reviewers of this pre-review issue.
+    external_start_review:
+      only: editors
+      if:
+        title: '^\[PRE REVIEW\]'
+        body: '<%= two_reviewers %>'
+        reject_msg: "A review needs an editor and at least two reviewers in the header of this pre-review issue."
+      external_call:
+        url: "<%= api_url %>/papers/api_start_review"
+        query_params:
+          secret: "<%= api_key %>"
+        data_from_issue:
+          - branch
+        mapping:
+          id: issue_id
+          editor: editor_login
+          reviewers: reviewers_logins
+        silent: true
+        template_file: review_started.md
+        close: true
+<% else %>
     close_issue_command:
       - reject:
           only: editors
@@ -157,3 +221,4 @@ buffy:
           description: Reject the submission and close the issue
           add_labels:
             - rejected
+<% end %>
