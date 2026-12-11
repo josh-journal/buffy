@@ -1,4 +1,6 @@
 require 'bibtex'
+require 'date'
+require 'yaml'
 
 class PaperFile
   attr_accessor :paper_path
@@ -36,6 +38,11 @@ class PaperFile
   rescue BibTeX::ParseError => e
     @bibtex_error = e.message
     []
+  rescue SystemCallError => e
+    # JOSH: e.g. no bibliography in the metadata, so the path is a directory.
+    # Keep the more specific error if bibtex_filename already set one.
+    @bibtex_error ||= "Couldn't read the bibliography file: #{e.message}"
+    []
   end
 
   def bibtex_path
@@ -43,7 +50,8 @@ class PaperFile
   end
 
   def bibtex_filename
-    metadata = YAML.load_file(metadata_path) rescue {}
+    # JOSH: allow unquoted dates (date: 2022-06-29) in the paper's front matter.
+    metadata = YAML.load_file(metadata_path, permitted_classes: [Date, Time]) rescue {}
     @bibtex_filename = metadata['bibliography']
     if @bibtex_filename.nil?
       @bibtex_error = "Couldn't find bibliography entry in the paper's metadata"

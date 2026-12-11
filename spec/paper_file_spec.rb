@@ -1,4 +1,5 @@
 require_relative "./spec_helper.rb"
+require "tmpdir"
 
 describe PaperFile do
 
@@ -32,7 +33,7 @@ describe PaperFile do
 
   describe "#bibtex_filename" do
     it "should read the metadata file" do
-      expect(YAML).to receive(:load_file).with("./doc/paper.md").and_return({'bibliography' => 'paper.bib'})
+      expect(YAML).to receive(:load_file).with("./doc/paper.md", permitted_classes: [Date, Time]).and_return({'bibliography' => 'paper.bib'})
       expect(subject.bibtex_filename).to eq("paper.bib")
       expect(subject.bibtex_error).to be_nil
     end
@@ -42,8 +43,18 @@ describe PaperFile do
       expect(subject.bibtex_error).to_not be_nil
     end
 
+    it "should accept unquoted dates in the front matter" do
+      Dir.mktmpdir do |dir|
+        path = File.join(dir, "paper.md")
+        File.write(path, "---\ntitle: Test\ndate: 2022-06-29\nbibliography: paper.bib\n---\n\nText\n")
+        paper = PaperFile.new(path)
+        expect(paper.bibtex_filename).to eq("paper.bib")
+        expect(paper.bibtex_error).to be_nil
+      end
+    end
+
     it "should set bibtex_error if no bibtex_file" do
-      expect(YAML).to receive(:load_file).with("./doc/paper.md").and_return({'bib' => 'paper.bib'})
+      expect(YAML).to receive(:load_file).with("./doc/paper.md", permitted_classes: [Date, Time]).and_return({'bib' => 'paper.bib'})
       expect(subject.bibtex_filename).to be_nil
       expect(subject.bibtex_error).to_not be_nil
     end
@@ -51,17 +62,17 @@ describe PaperFile do
 
   describe "#bibtex_path" do
     it "should return the path of the bib file from the paper's metadata" do
-      expect(YAML).to receive(:load_file).with("./doc/paper.md").and_return({'bibliography' => 'references.bib'})
+      expect(YAML).to receive(:load_file).with("./doc/paper.md", permitted_classes: [Date, Time]).and_return({'bibliography' => 'references.bib'})
       expect(subject.bibtex_path).to eq("./doc/references.bib")
     end
 
     it "should clamp the bibliography filename to its basename to prevent path traversal" do
-      expect(YAML).to receive(:load_file).with("./doc/paper.md").and_return({'bibliography' => '../../../../etc/hosts'})
+      expect(YAML).to receive(:load_file).with("./doc/paper.md", permitted_classes: [Date, Time]).and_return({'bibliography' => '../../../../etc/hosts'})
       expect(subject.bibtex_path).to eq("./doc/hosts")
     end
 
     it "should strip leading directories from the bibliography filename" do
-      expect(YAML).to receive(:load_file).with("./doc/paper.md").and_return({'bibliography' => 'subdir/refs.bib'})
+      expect(YAML).to receive(:load_file).with("./doc/paper.md", permitted_classes: [Date, Time]).and_return({'bibliography' => 'subdir/refs.bib'})
       expect(subject.bibtex_path).to eq("./doc/refs.bib")
     end
   end
@@ -91,6 +102,16 @@ describe PaperFile do
   end
 
   describe "#bibtex_entries" do
+    it "should report an error instead of raising when there is no bibliography entry" do
+      Dir.mktmpdir do |dir|
+        path = File.join(dir, "paper.md")
+        File.write(path, "---\ntitle: Test\n---\n\nText\n")
+        paper = PaperFile.new(path)
+        expect(paper.bibtex_entries).to eq([])
+        expect(paper.bibtex_error).to eq("Couldn't find bibliography entry in the paper's metadata")
+      end
+    end
+
     it "should read bibtex file" do
       expect(subject).to receive(:bibtex_path).twice.and_return(fixture("paper.bib"))
       bibtex_entries = subject.bibtex_entries

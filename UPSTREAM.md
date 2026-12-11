@@ -11,7 +11,14 @@ affiliated with Open Journals. Buffy is distributed under the MIT licence; see
 
 ## JOSH changes
 
-The application code is unchanged. JOSH adds:
+Code change (candidate for an upstream pull request):
+
+- `app/lib/paper_file.rb`: reads the paper's front matter allowing `Date` and
+  `Time`, so an unquoted `date: 2022-06-29` no longer hides the bibliography
+  entry; and a missing bibliography is reported instead of raising
+  `Errno::EISDIR` in the reference check. Specs in `spec/paper_file_spec.rb`.
+
+JOSH also adds:
 
 | File | Purpose |
 |---|---|
